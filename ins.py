@@ -1,4 +1,7 @@
 import os
+import time
+import random
+
 import asyncio
 import logging
 import yt_dlp
@@ -24,6 +27,9 @@ os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
 def download_instagram_video(url: str) -> str:
     """Скачивает видео и Reels из Instagram без авторизации."""
+    # Делаем паузу от 1 до 3 секунд, чтобы снизить риск ошибки 429
+    time.sleep(random.uniform(1.0, 3.0))
+    
     ydl_opts = {
         'outtmpl': os.path.join(DOWNLOAD_DIR, '%(id)s.%(ext)s'),
         'format': 'best',
