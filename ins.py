@@ -3,12 +3,16 @@ import os
 import logging
 from aiogram import Bot, Dispatcher, F, types
 from aiogram.filters import CommandStart
+from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 from aiohttp import web
 from dotenv import load_dotenv
 import yt_dlp
 
 load_dotenv()
 TOKEN = os.getenv("BOT_TOKEN")
+WEBHOOK_URL = os.getenv("WEBHOOK_URL")  # Публичный URL вашего сервиса (например, https://my-bot-xxx.a.run.app)
+WEBHOOK_PATH = "/webhook"
+WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "some_secure_random_token")
 
 if not TOKEN:
     raise ValueError("Не найден BOT_TOKEN в переменных окружения или файле .env!")
@@ -18,19 +22,6 @@ dp = Dispatcher()
 
 DOWNLOAD_DIR = "downloads"
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
-
-# Веб-сервер для поддержания активности на Render (чтобы бот не засыпал)
-async def handle_ping(request):
-    return web.Response(text="Bot is running and alive!")
-
-async def web_server():
-    app = web.Application()
-    app.router.add_get("/", handle_ping)
-    runner = web.AppRunner(app)
-    await runner.setup()
-    port = int(os.environ.get("PORT", 8080))
-    site = web.TCPSite(runner, "0.0.0.0", port)
-    await site.start()
 
 @dp.message(CommandStart())
 async def cmd_start(message: types.Message):
@@ -60,7 +51,6 @@ async def download_instagram(message: types.Message):
                 info = ydl.extract_info(url, download=True)
                 return ydl.prepare_filename(info)
 
-        # Выполняем загрузку в отдельном потоке, чтобы не блокировать бота
         file_path = await asyncio.to_thread(download_video)
 
         if os.path.exists(file_path):
@@ -71,7 +61,6 @@ async def download_instagram(message: types.Message):
             except Exception:
                 pass
             
-            # Удаляем локальный файл после отправки
             try:
                 os.remove(file_path)
             except Exception:
@@ -86,12 +75,39 @@ async def download_instagram(message: types.Message):
         except Exception:
             pass
 
+async def on_startup(app: web.Application):
+    """Автоматически устанавливает вебхук в Telegram при запуске сервера"""
+    if WEBHOOK_URL:
+        full_webhook_url = f"{WEBHOOK_URL.rstrip('/')}{WEBHOOK_PATH}"
+        await bot.set_webhook(url=full_webhook_url, secret_token=WEBHOOK_SECRET)
+        logging.info(f"Webhook успешно установлен на: {full_webhook_url}")
+
 async def main():
     logging.basicConfig(level=logging.INFO)
-    # Запускаем веб-сервер в фоне
-    asyncio.create_task(web_server())
-    # Запускаем поллинг бота
-    await dp.start_polling(bot)
+    
+    app = web.Application()
+    
+    # Регистрируем обработчик вебхуков aiogram
+    webhook_handler = SimpleRequestHandler(
+        dispatcher=dp,
+        bot=bot,
+        secret_token=WEBHOOK_SECRET,
+    )
+    webhook_handler.register(app, path=WEBHOOK_PATH)
+    
+    # Подключаем жизненный цикл бота к aiohttp приложению
+    setup_application(app, dp, bot=bot)
+    app.on_startup.append(on_startup)
+    
+    # Запускаем веб-сервер на порту, который требует Cloud Run (переменная PORT)
+    port = int(os.environ.get("PORT", 8080))
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", port)
+    await site.start()
+    
+    # Держим приложение работающим
+    await asyncio.Event().wait()
 
 if __name__ == "__main__":
     asyncio.run(main())
