@@ -1,7 +1,0 @@
-# Netscape HTTP Cookie File
-# http://curl.haxx.se/rfc/cookie_spec.html
-# This is a generated file!  Do not edit.
-
-.instagram.com	TRUE	/	FALSE	1770000000	sessionid	123456789%3AabcDEF%3A12
-.instagram.com	TRUE	/	FALSE	1770000000	ds_user_id	123456789
-.instagram.com	TRUE	/	TRUE	1770000000	csrftoken	a1b2c3d4e5f6...
