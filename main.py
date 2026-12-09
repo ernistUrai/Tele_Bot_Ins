@@ -2,17 +2,23 @@ import asyncio
 import logging
 import os
 import re
+import sqlite3
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
-from dotenv import load_dotenv
-load_dotenv()
+from typing import Any, Awaitable, Callable
 
-from aiogram import Bot, Dispatcher, F
-from aiogram.filters import CommandStart
-from aiogram.types import FSInputFile, Message
+from aiogram import BaseMiddleware, Bot, Dispatcher, F
+from aiogram.filters import Command, CommandStart
+from aiogram.types import FSInputFile, Message, TelegramObject
+from dotenv import load_dotenv
 from yt_dlp import YoutubeDL
 
-BOT_TOKEN = '9229197087:AAHB2HSancTbQkGo4j0XR43WapWBIp2mZ8s'
+load_dotenv()
+
+BOT_TOKEN = "9229197087:AAHB2HSancTbQkGo4j0XR43WapWBIp2mZ8s"
+ADMIN_ID = "6015160130"
+DB_PATH = os.getenv("DB_PATH", "/tmp/bot_stats.db")
 COOKIES_FILE = os.getenv("COOKIES_FILE", "cookies.txt")  # нужен для сторис
 MAX_SIZE = 50 * 1024 * 1024  # лимит Telegram Bot API для отправки файлов
 
@@ -26,6 +32,70 @@ IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp"}
 logging.basicConfig(level=logging.INFO)
 dp = Dispatcher()
 semaphore = asyncio.Semaphore(3)  # не более 3 загрузок одновременно
+
+
+def init_db() -> None:
+    db_file = Path(DB_PATH)
+    db_file.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                user_id INTEGER PRIMARY KEY,
+                username TEXT,
+                first_name TEXT,
+                last_seen TEXT NOT NULL
+            )
+            """
+        )
+        conn.commit()
+
+
+def track_user(message: Message) -> None:
+    if not message.from_user:
+        return
+    u = message.from_user
+    now = datetime.now(timezone.utc).isoformat()
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute(
+            """
+            INSERT INTO users (user_id, username, first_name, last_seen)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                username = excluded.username,
+                first_name = excluded.first_name,
+                last_seen = excluded.last_seen
+            """,
+            (u.id, u.username, u.first_name, now),
+        )
+        conn.commit()
+
+
+def get_stats() -> tuple[int, int]:
+    now = datetime.now(timezone.utc).timestamp()
+    day_ago_iso = datetime.fromtimestamp(now - 86400, tz=timezone.utc).isoformat()
+    with sqlite3.connect(DB_PATH) as conn:
+        total = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        active_24h = conn.execute(
+            "SELECT COUNT(*) FROM users WHERE last_seen >= ?",
+            (day_ago_iso,),
+        ).fetchone()[0]
+    return total, active_24h
+
+
+class TrackUserMiddleware(BaseMiddleware):
+    async def __call__(
+        self,
+        handler: Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]],
+        event: TelegramObject,
+        data: dict[str, Any],
+    ) -> Any:
+        if isinstance(event, Message):
+            await asyncio.to_thread(track_user, event)
+        return await handler(event, data)
+
+
+dp.message.middleware(TrackUserMiddleware())
 
 
 def download(url: str, out_dir: str) -> list[Path]:
@@ -49,6 +119,18 @@ async def start(message: Message):
         "• пост или Reels с видео\n"
         "• сторис (instagram.com/stories/...)\n\n"
         "и я пришлю видео."
+    )
+
+
+@dp.message(Command("stats"))
+async def stats_handler(message: Message):
+    if not ADMIN_ID or not message.from_user or message.from_user.id != ADMIN_ID:
+        return
+    total, active_24h = await asyncio.to_thread(get_stats)
+    await message.answer(
+        f"📊 Статистика бота:\n"
+        f"• Всего пользователей: {total}\n"
+        f"• Активных за 24 часа: {active_24h}"
     )
 
 
@@ -97,6 +179,7 @@ async def fallback(message: Message):
 async def main():
     if not BOT_TOKEN:
         raise SystemExit("Задай переменную окружения BOT_TOKEN")
+    init_db()
     bot = Bot(BOT_TOKEN)
     await dp.start_polling(bot)
 
