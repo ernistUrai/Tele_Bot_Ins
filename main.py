@@ -12,7 +12,7 @@ from aiogram.filters import CommandStart
 from aiogram.types import FSInputFile, Message
 from yt_dlp import YoutubeDL
 
-BOT_TOKEN = os.getenv("BOT_TOKEN")
+BOT_TOKEN = '9229197087:AAHB2HSancTbQkGo4j0XR43WapWBIp2mZ8s'
 COOKIES_FILE = os.getenv("COOKIES_FILE", "cookies.txt")  # нужен для сторис
 MAX_SIZE = 50 * 1024 * 1024  # лимит Telegram Bot API для отправки файлов
 
